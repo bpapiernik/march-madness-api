@@ -1,6 +1,6 @@
 fastapi
 uvicorn
-xgboost
+xgboost==1.7.6
 pandas
 numpy
 dotenv
