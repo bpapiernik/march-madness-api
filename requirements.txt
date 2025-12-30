@@ -4,4 +4,4 @@ xgboost
 pandas
 numpy
 dotenv
-supabase
+git+https://github.com/supabase-community/supabase-py

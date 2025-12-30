@@ -4,4 +4,26 @@ app = "march-madness-api"
   dockerfile = "Dockerfile"
 
 [env]
-  # These values will come from the Fly.io Secrets UI
+  # Your Supabase keys can still be loaded from secrets
+
+[[services]]
+  internal_port = 8080
+  protocol = "tcp"
+
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+
+  [[services.ports]]
+    port = 443
+    handlers = ["tls", "http"]
+
+  [[services.checks]]
+    type = "http"
+    interval = "10s"
+    timeout = "2s"
+    grace_period = "10s"
+    method = "get"
+    path = "/docs"
+    protocol = "http"
+
