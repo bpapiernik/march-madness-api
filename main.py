@@ -16,17 +16,28 @@ url = os.getenv("SUPABASE_URL")
 key = os.getenv("SUPABASE_KEY")
 supabase = create_client(url, key)
 
-# -------------------------
-# MODEL 1 (existing /simulate)
-# -------------------------
-model = xgb.Booster()
-model.load_model("march_madnessxg_sq.model")
+model = None
+model_live = None
 
-# -------------------------
-# MODEL 2 (NEW /simulate_live)
-# -------------------------
-model_live = xgb.Booster()
-model_live.load_model("march_madnessxg_sq_players.model")
+@app.on_event("startup")
+def load_models():
+    global model, model_live
+
+    try:
+        model = xgb.Booster()
+        model.load_model("march_madnessxg_sq.model")
+        print("Loaded march_madnessxg_sq.model")
+    except Exception as e:
+        print("FAILED loading march_madnessxg_sq.model:", repr(e))
+        raise
+
+    try:
+        model_live = xgb.Booster()
+        model_live.load_model("march_madnessxg_sq_players.model")
+        print("Loaded march_madnessxg_sq_players.model")
+    except Exception as e:
+        print("FAILED loading march_madnessxg_sq_players.model:", repr(e))
+        raise
 
 app = FastAPI(docs_url="/docs", redoc_url=None)
 
@@ -60,6 +71,10 @@ def get_team_data_live(team, year):
 # =========================================================
 @app.get("/simulate")
 def simulate(team1: str, team2: str, team1_year: int, team2_year: int, num_simulations: int = 10000):
+
+    if model is None:
+        return {"error": "Model not loaded"}
+    
     df1 = get_team_data(team1, team1_year)
     df2 = get_team_data(team2, team2_year)
 
@@ -230,6 +245,10 @@ def build_feature_row_live(row1, row2):
 # =========================================================
 @app.get("/simulate_live")
 def simulate_live(team1: str, team2: str, year: int = 2026, num_simulations: int = 10000):
+
+    if model_live is None:
+        return {"error": "Live model not loaded"}
+    
     df1 = get_team_data_live(team1, year)
     df2 = get_team_data_live(team2, year)
 
