@@ -1,4 +1,7 @@
-# main.py (adds /simulate_live + /preview_live using NEW model + NEW table + NEW features)
+# main.py
+#   /simulate       2021-25 seasons   (march_madness_sq,          march_madnessxg_sq.model)
+#   /simulate_live  2025-26 season    (march_madness_sq_players,  march_madnessxg_sq_players.model)
+#   /simulate_he    2026-27 season    (team_features_he,          march_madness_xgb_HE.ubj)  <- NEW
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +18,12 @@ from dotenv import load_dotenv
 url = os.getenv("SUPABASE_URL")
 key = os.getenv("SUPABASE_KEY")
 supabase = create_client(url, key)
+
+# -------------------------
+# MODEL 3 (NEW /simulate_he, 2026-27 Hoop-Explorer model) - lives in he_api.py
+# -------------------------
+import he_api
+he_api.SUPABASE = supabase          # reuse this Supabase connection
 
 # -------------------------
 # MODEL 1 (existing /simulate)
@@ -59,7 +68,7 @@ def get_team_data_live(team, year):
 # EXISTING ENDPOINT (UNCHANGED)
 # =========================================================
 @app.get("/simulate")
-def simulate(team1: str, team2: str, team1_year: int, team2_year: int, num_simulations: int = 10000):
+def simulate(team1: str, team2: str, team1_year: int, team2_year: int, num_simulations: int = 100000):
     df1 = get_team_data(team1, team1_year)
     df2 = get_team_data(team2, team2_year)
 
@@ -229,23 +238,29 @@ def build_feature_row_live(row1, row2):
 # NEW ENDPOINT: /simulate_live (mirrors /simulate pattern)
 # =========================================================
 @app.get("/simulate_live")
-def simulate_live(team1: str, team2: str, year: int = 2026, num_simulations: int = 10000):
+def simulate_live(team1: str, team2: str, year: int = 2026, num_simulations: int = 100000):
     df1 = get_team_data_live(team1, year)
     df2 = get_team_data_live(team2, year)
 
     if df1.empty or df2.empty:
         return {"error": "One or both teams not found"}
 
-
-
     row1, row2 = df1.iloc[0], df2.iloc[0]
     row1 = row1.fillna(0)
     row2 = row2.fillna(0)
 
-    features_live = build_feature_row_live(row1, row2)
+    # Forward: team1 vs team2
+    features_fwd = build_feature_row_live(row1, row2)
+    dtest_fwd = xgb.DMatrix(features_fwd.values)
+    p_fwd = float(model_live.predict(dtest_fwd)[0])
 
-    dtest = xgb.DMatrix(features_live.values)
-    prob = model_live.predict(dtest)[0]
+    # Reverse: team2 vs team1
+    features_rev = build_feature_row_live(row2, row1)
+    dtest_rev = xgb.DMatrix(features_rev.values)
+    p_rev = float(model_live.predict(dtest_rev)[0])
+
+    # Symmetric short-term fix
+    prob = (p_fwd + (1 - p_rev)) / 2
 
     sims = np.random.rand(num_simulations)
     team1_wins = np.sum(prob >= sims)
@@ -255,7 +270,10 @@ def simulate_live(team1: str, team2: str, year: int = 2026, num_simulations: int
         "year": year,
         "team2": team2,
         "team1_win_prob": round(team1_wins / num_simulations, 4),
-        "team2_win_prob": round((num_simulations - team1_wins) / num_simulations, 4)
+        "team2_win_prob": round((num_simulations - team1_wins) / num_simulations, 4),
+        "raw_team1_over_team2": round(p_fwd, 4),
+        "raw_team2_over_team1": round(p_rev, 4),
+        "sym_team1_over_team2": round(prob, 4)
     }
 
 
@@ -282,3 +300,22 @@ def preview_live_data():
     except Exception as e:
         print("Error previewing live data:", e)
         raise HTTPException(status_code=500, detail="Failed to preview live data.")
+
+
+# =========================================================
+# NEW: /simulate_he (2026-27, Hoop-Explorer model, with venue)
+#   home =  1  team1 at home   |   0  neutral   |  -1  team2 at home
+# =========================================================
+@app.get("/simulate_he")
+def simulate_he_route(team1: str, team2: str, year: int = 2027, home: int = 0, num_simulations: int = 10000):
+    return he_api.simulate_he(team1, team2, year=year, home=home, num_simulations=num_simulations)
+
+
+@app.get("/preview_he")
+def preview_he_data():
+    try:
+        response = supabase.table("team_features_he").select("TEAM,YEAR,has_em,ADJOE,ADJDE,run_ts").limit(5).execute()
+        return response.data
+    except Exception as e:
+        print("Error previewing HE data:", e)
+        raise HTTPException(status_code=500, detail="Failed to preview HE data.")
